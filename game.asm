@@ -1,28 +1,19 @@
-org 0x7E00
-
-start:
+start_blackjack:
     mov ax, 0x0003
     int 0x10
     
     mov si, welcome
-    call print
-    call nl
-    
-    mov si, nameq
-    call print
-    mov di, pname
-    call input
-    call nl
+    call bj_print
     call nl
     
     mov si, rules
-    call print
+    call bj_print
     call nl
     call nl
     
     mov ah, 0x00
     int 0x1A
-    mov [seed], cx
+    mov [seed], dx      ; dx меняется 18.2 раза в сек.
     mov word [wins], 0
     mov word [losses], 0
 
@@ -34,7 +25,7 @@ game:
     
     call nl
     mov si, newgame
-    call print
+    call bj_print
     call nl
     
     call card
@@ -56,9 +47,10 @@ game:
     je pbj
 
 pturn:
-    mov si, prompt
-    call print
-    
+    mov si, bj_prompt
+    call bj_print
+
+.wait_hs:
     xor ax, ax
     int 0x16
     or al, 0x20
@@ -67,7 +59,7 @@ pturn:
     je phit
     cmp al, 's'
     je pstand
-    jmp pturn
+    jmp .wait_hs
 
 phit:
     call card
@@ -84,7 +76,7 @@ phit:
 pstand:
     call nl
     mov si, dturn
-    call print
+    call bj_print
     call nl
 
 dloop:
@@ -111,123 +103,145 @@ check:
 pbj:
     call nl
     mov si, bjmsg
-    call print
+    call bj_print
+    call print_player_name
+    mov si, winmsg
+    call bj_print
     inc word [wins]
     jmp again
 
 pbust:
     call nl
     mov si, bustmsg
-    call print
+    call bj_print
+    call print_player_name
+    mov si, losesmsg
+    call bj_print
     inc word [losses]
     jmp again
 
 dbust:
     call nl
     mov si, dbmsg
-    call print
+    call bj_print
     inc word [wins]
     jmp again
 
 pwin:
     call nl
+    call print_player_name
     mov si, winmsg
-    call print
+    call bj_print
     inc word [wins]
     jmp again
 
 dwin:
     call nl
     mov si, losemsg
-    call print
+    call bj_print
     inc word [losses]
     jmp again
 
 tie:
     call nl
     mov si, tiemsg
-    call print
+    call bj_print
 
 again:
     call nl
     mov si, scoremsg
-    call print
+    call bj_print
     mov ax, [wins]
     call pnum
     mov si, slash
-    call print
+    call bj_print
     mov ax, [losses]
     call pnum
     call nl
     call nl
     
     mov si, againmsg
-    call print
-    
+    call bj_print
+
+.wait_yn:
     xor ax, ax
     int 0x16
     or al, 0x20
     
     cmp al, 'y'
     je game
+    cmp al, 'n'
+    jne .wait_yn
     
     mov si, byemsg
-    call print
+    call bj_print
     call nl
-    mov si, pname
-    call print
+    call print_player_name
     mov si, byeend
-    call print
-    jmp $
+    call bj_print
+    ret
+
+; Подпрограмма вывода имени игрока (или Guest, если имя пустое)
+print_player_name:
+    cmp byte [user_name], 0
+    je .is_guest
+    mov si, user_name
+    call bj_print
+    ret
+.is_guest:
+    mov si, guest_word
+    call bj_print
+    ret
 
 card:
     mov ax, [seed]
-    inc ax
-    shl ax, 1
-    xor ax, 0x1234
+    mov dx, 25173    ; Классический множитель для 16-бит ГСЧ
+    mul dx           ; DX:AX = AX * 25173
+    add ax, 13849    ; Прибавляем нечетное число (чтобы младшие биты не зациклились!)
     mov [seed], ax
-    and ax, 0x000F
-    inc al
-    cmp al, 10
-    jle cd
-    mov al, 10
-cd:
+
+    ; Берем остаток от деления на 10 (числа 0..9), чтобы получить карту 1..10
+    xor dx, dx
+    mov cx, 10       ; Если карты от 1 до 10
+    div cx           ; Остаток от деления (0..9) попадает в DL!
+    mov al, dl
+    inc al           ; Превращаем 0..9 в 1..10
     ret
 
 showcards:
     call nl
     mov si, pmsg
-    call print
+    call bj_print
     mov al, [plyr]
     call pnum
     mov si, cardsmsg
-    call print
+    call bj_print
     mov al, [pcards]
     call pnum
     mov si, closebracket
-    call print
+    call bj_print
     call nl
     
     mov si, dmsg
-    call print
+    call bj_print
     mov al, [dlr]
     call pnum
     mov si, cardsmsg
-    call print
+    call bj_print
     mov al, [dcards]
     call pnum
     mov si, closebracket
-    call print
+    call bj_print
     call nl
     ret
 
-print:
+bj_print:
     lodsb
     test al, al
     jz pd2
     mov ah, 0x0E
     int 0x10
-    jmp print
+    jmp bj_print
 pd2:
     ret
 
@@ -239,7 +253,7 @@ inp:
     cmp al, 13
     je inpdone
     cmp al, 8
-    je backspace
+    je bj_backspace
     cmp cx, 20
     jge inp
     mov ah, 0x0E
@@ -247,7 +261,7 @@ inp:
     stosb
     inc cx
     jmp inp
-backspace:
+bj_backspace:
     cmp cx, 0
     je inp
     dec di
@@ -292,19 +306,20 @@ nl:
 
 welcome  db '*** BLACKJACK 21 ***',0
 nameq    db 'Your name: ',0
-rules    db 'Goal: get 21 or close without going over.',0
+rules    db 'Goal: get 21 or close without going over.', 13, 10
          db 'Cards 2-10 = face value, J/Q/K = 10, A = 1 or 11',0
 newgame  db '--- New Game ---',0
-prompt   db '[H]it or [S]tand? ',0
+bj_prompt   db '[H]it or [S]tand? ',0
 pmsg     db 'You: ',0
 dmsg     db 'Dealer: ',0
 cardsmsg db ' (',0
 closebracket db ')',0
 dturn    db 'Dealer draws...',0
-bjmsg    db 'BLACKJACK! You win!',0
-bustmsg  db 'Bust! You lose.',0
+bjmsg    db 'BLACKJACK! ',0
+bustmsg  db 'Bust! ',0
+losesmsg  db ' loses.', 0
 dbmsg    db 'Dealer busts! You win!',0
-winmsg   db 'You win!',0
+winmsg   db ' wins!', 0
 losemsg  db 'Dealer wins.',0
 tiemsg   db 'Tie game!',0
 scoremsg db 'Score: ',0
@@ -312,6 +327,7 @@ slash    db '/',0
 againmsg db 'Play again? [Y/N]: ',0
 byemsg   db 'Thanks for playing, ',0
 byeend   db '! Goodbye!',0
+guest_word  db  'Guest', 0
 
 seed         dw 0
 pname        rb 21

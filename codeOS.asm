@@ -139,9 +139,9 @@ turn_off:
 
 load_kernel:
      mov ah, 02h
-     mov al, 1h
+     mov al, 4      ; 4 сектора: ядро + игра
      mov ch, 0
-     mov cl, 2
+     mov cl, 2      ; начинаем со 2-го сектора
      mov dh, 0
      mov dl, [boot_drive]
      mov bx, 0x7E00
@@ -163,7 +163,7 @@ message:
      off       db   "r --restart             o --turn off", 0
      off_len = $ - off       
      boot_drive db 0
-     user_name  rb 16              ; зарезервировали 16 байт(символов) под имя пользователя                                                                                              
+
 ex:
      times 510 - ($ - $$) db 0     ; добавление в машинный код нулей до адреса 510
      dw 0xAA55                     ; запись magic number  (wow o_o)
@@ -199,19 +199,136 @@ kernel:
      mov al, "!"
      int 10h
 
-     jmp .end_kernel
+     mov al, 0xD
+     int 10h
+     
+     mov al, 0xA
+     int 10h
+     
+     jmp shell_loop
 
 ; Гостевой пользователь
 .guest:
      mov si, guest_msg
      call print_str
+     
+     mov al, 0xD
+     int 10h
+     
+     mov al, 0xA
+     int 10h
 
-.end_kernel:
-     jmp $
 
+; ============== ГЛАВНЫЙ ЦИКЛ (SHELL) ==============
+shell_loop:
+     ; Формирование приглашения <имя>@BaldaOS или BaldaOS
+     cmp byte [user_name], 0
+     je .default_promt
+
+     mov si, user_name
+     call print_str
+     mov al, '@'
+     mov ah, 0Eh
+     int 10h
+
+.default_promt:
+     mov si, promt_str   ; "BaldaOs>
+     call print_str
+
+     ; читаем команду в буфер cmd_buf
+     mov di, cmd_buf
+     mov bx, 24
+     call read_line
+
+     ; если просто Enter - просто новая строка
+     cmp byte [cmd_buf], 0
+     je shell_loop
+
+     ; --- Сравнение введённой команды со списком
+     mov si, cmd_buf
+     mov di, cmd_help
+     call strcmp
+     jc .do_help
+
+     mov si, cmd_buf
+     mov di, cmd_game
+     call strcmp
+     jc .do_game
+
+     mov si, cmd_buf
+     mov di, cmd_clear
+     call strcmp
+     jc .do_clear
+
+     mov si, cmd_buf
+     mov di, cmd_reboot
+     call strcmp
+     jc restart         ; метка из первого сектора
+
+     mov si, cmd_buf
+     mov di, cmd_poweroff
+     call strcmp
+     jc .do_poweroff
+
+     ; если неизвестная команда
+     mov si, unknown_msg
+     call print_str
+     jmp shell_loop
+
+; ====================== ОБРАБОТЧИК КОМАНД SHELL ======================
+
+.do_help:
+     mov si, help_msg
+     call print_str
+     jmp shell_loop
+
+.do_game:
+     call start_blackjack     ; запуск игры из game.asm
+     ; очистка экрана после выхода из игры
+     mov ah, 0h
+     mov al, 3h
+     int 10h
+     jmp shell_loop
+
+.do_clear:
+     mov ah, 0h
+     mov al, 3h
+     int 10h
+     jmp shell_loop
+
+.do_poweroff:
+     call turn_off       ; метка из первого сектора
+     mov si, power_err_msg
+     call print_str
+     jmp shell_loop
+
+
+
+; ====================== ПОДПРОГРАММЫ ЯДРА ======================
+
+; Сравнение двух строк: SI и DI
+; Если строки полностью равны - взводим флаг CF
+strcmp:
+     lodsb     ; берём символ из [SI] в AL, инкремент SI
+     mov bl, [di]   ; берём символ из [DI] в BL
+     inc di
+     cmp al, bl
+     jne .not_equal      ; переходим по метке если не равны
+     test al, al         ; дошли до конца строки?
+     jz .equal           ; если оба 0 - дошли до конца строки
+     jmp strcmp
+
+.not_equal:
+     clc  ; сбросить флаг CF
+     ret
+
+.equal:
+     stc  ; взвести флаг CF
+     ret
 
 print_str:
      mov ah, 0Eh    ; функция BIOS - вывод символа со сдвигом курсора
+
 .next:
      lodsb          ; взять байт по адресу [SI] в al, inc SI
      test al, al    ; al - 0 ? (cmp al, 0)
@@ -286,7 +403,26 @@ read_line:
 
      ask_name  db   "Please enter your name: ", 0
      ask_name_len = $ - ask_name        
+     user_name  rb 16              ; зарезервировали 16 байт(символов) под имя пользователя
+     cmd_buf   rb   25
+     promt_str db   "BaldaOS>", 0
+
+     ; сообщения
      hello_msg db   "Hello, ", 0
      guest_msg db   "Hello, Guest!", 0
+     cmd_help  db   "help", 0
+     cmd_game  db   "game", 0
+     cmd_clear db   "clear", 0      
+     cmd_reboot     db  "reboot", 0
+     cmd_poweroff   db "poweroff", 0
 
-     times (3 * 512) - ($ - $$) db 0
+     ; информационные сообщения
+     help_msg  db   "Commands: help, game, reboot, poweroff", 13, 10, 0
+     unknown_msg    db   "Command not found... Type 'help'.", 13, 10, 0
+     power_err_msg  db   "Poweroff has failed.", 13, 10, 0
+
+     ; Подключаем игру
+     include "game.asm"                                             
+
+
+     times (5 * 512) - ($ - $$) db 0
