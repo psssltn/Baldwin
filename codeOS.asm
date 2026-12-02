@@ -1,4 +1,5 @@
 org 0x7C00            ; загрузка загрузочного сектора по адресу 0х7с00
+
 ; ============== ЗАГРУЗОЧНЫЙ СЕКТОР ==============
 start:
      cli                  ; запрещаем прерывания
@@ -8,19 +9,16 @@ start:
      mov ss, ax
      mov sp, 0x7C00        ; sp указывает на текущую вершину стека
      sti
+     mov [boot_drive], dl   ; <-- DS здесь еще не обнулен!
      mov si, message
 
      ; очищаем экран
-     mov al, 02h
      mov ah, 00h
+     mov al, 02h
      int 10h
 
-     call getCursorPos      ; получаем позицию курсора
 
-     ; вывод строки
-     mov bp, offset msg
-
-
+; Вывод заголовка на экран
 loop1:
      lodsb                ; загрузка очередного символа в al
      cmp al, 0            ; проверка (нулевой символ - конец строки)
@@ -50,6 +48,7 @@ loop1:
      int 0x10             ; иначе - вывод на экран
      jmp loop1            ; повторяем с очередным символом
 
+; Последовательно выводим каждый символ логотипа
 control:
      mov ah, 0x0E         ; телетайп для корректного перевода строки
      int 0x10
@@ -57,7 +56,41 @@ control:
 
 
 loop_exit:
-     jmp  $              ; постоянно прыгает на адрес текущей строки в памяти (бесконечный цикл)
+     call getCursorPos      ; получаем позицию курсора
+
+     ; отступаем 2 строчки вниз и ставим курсор слева
+     add dh, 2
+     xor dl, dl
+
+     ; сообщение о нажатии Enter
+     call setCursorPos
+     mov bp, continue
+     mov cx, continue_len
+     call print
+
+     ; переходим в низ экрана
+     mov dh, 17h
+     mov dl, 01h
+
+     ; рисуем вспомогательное меню
+     call setCursorPos
+     mov bp, off
+     mov cx, off_len
+     call print
+
+     ; далее - обработка нажатий клавиш
+     jmp wait_key
+
+wait_key:
+     call char_in
+     cmp al, 'o'
+     jz turn_off
+     cmp al, 'r'
+     jz restart
+     cmp al, 0Dh    ; нажатие ENTER -> переходим к загрузке ядра
+     jz load_kernel
+     jmp wait_key
+
 
 ; ====================== ПОДПРОГРАММЫ ======================
 print:
@@ -73,7 +106,7 @@ getCursorPos:            ; текущее значение курсора ф-ц�
      int 10h
      ret
 
-setCursosPos:
+setCursorPos:
      mov ah, 2h          ; установка курсора ф-ция 02h прерывание 10h
      xor bh, bh
      int 10h
@@ -86,7 +119,7 @@ char_in:
      ret
 
 turn_off:
-     mov ax,5301h 
+        mov ax,5301h 
         sub bx,bx 
         int 15h 
         jb stop 
@@ -97,11 +130,24 @@ turn_off:
         mov ax,5307h 
         mov bx,0001h 
         mov cx,0003h 
-          int 15h
+        int 15h
    stop:
-        ret
+        jmp wait_key
   restart:
-        jmp 0xFFFF
+        jmp 0xFFFF:0x0000
+
+
+load_kernel:
+     mov ah, 02h
+     mov al, 1h
+     mov ch, 0
+     mov cl, 2
+     mov dh, 0
+     mov dl, [boot_drive]
+     mov bx, 0x7E00
+     int 13h
+
+     jmp kernel
 
 
 
@@ -112,7 +158,23 @@ message:
      db "|  _ \ / _` | |/ _` |/ _` | | | \___ \ ", 13, 10
      db "| |_) | (_| | | (_| | (_| | |_| |___) |", 13, 10
      db "|____/ \__,_|_|\__,_|\__,_| \___/|____/ ", 0                                                           
-     msg  db   "Hello there!", 0                                                                                                                               
+     continue  db   "Press ENTER to continue....", 0
+     continue_len = $ - continue
+     off       db   "r --restart             o --turn off", 0
+     off_len = $ - off       
+     boot_drive db 0                                                                                                                        
 ex:
      times 510 - ($ - $$) db 0     ; добавление в машинный код нулей до адреса 510
      dw 0xAA55                     ; запись magic number  (wow o_o)
+
+
+
+; ============== ВТОРОЙ СЕКТОР (KERNEL) ==============
+
+
+; Физически весь этот код находится по адресу 0x7E00
+kernel:
+     mov ah, 0h
+     mov al, 2h
+     int 10h
+     jmp $
