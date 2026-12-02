@@ -194,6 +194,11 @@ kernel:
      mov si, user_name
      call print_str
      
+     ; добавим "!"
+     mov ah, 0Eh
+     mov al, "!"
+     int 10h
+
      jmp .end_kernel
 
 ; Гостевой пользователь
