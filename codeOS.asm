@@ -151,7 +151,7 @@ load_kernel:
 
 
 
-; ====================== DATA ======================
+; ====================== DATA (SECTOR 1) ======================
 message:
      db " ____        _     _        ___  ____  ", 13, 10
      db "| __ )  __ _| | __| | __ _ / _ \/ ___| ", 13, 10
@@ -163,7 +163,7 @@ message:
      off       db   "r --restart             o --turn off", 0
      off_len = $ - off       
      boot_drive db 0
-     user_name  rb 16              ; зарезервировали 16 байт(символов) под имя пользователя                                                                                                               
+     user_name  rb 16              ; зарезервировали 16 байт(символов) под имя пользователя                                                                                              
 ex:
      times 510 - ($ - $$) db 0     ; добавление в машинный код нулей до адреса 510
      dw 0xAA55                     ; запись magic number  (wow o_o)
@@ -178,7 +178,45 @@ kernel:
      mov ah, 0h
      mov al, 2h
      int 10h
+     mov si, ask_name    ; Адрес строки в SI
+     call print_str      ; выводим на экран
+     mov di, user_name   ; Введённое имя - в DI
+     mov bx, ask_name_len
+     call read_line
+     cmp byte [user_name], 0
+
+     ; Если имя не ввели
+     je .guest
+
+     ; Иначе
+     mov si, hello_msg
+     call print_str
+     mov si, user_name
+     call print_str
+     
+     jmp .end_kernel
+
+; Гостевой пользователь
+.guest:
+     mov si, guest_msg
+     call print_str
+
+.end_kernel:
      jmp $
+
+
+print_str:
+     mov ah, 0Eh    ; функция BIOS - вывод символа со сдвигом курсора
+.next:
+     lodsb          ; взять байт по адресу [SI] в al, inc SI
+     test al, al    ; al - 0 ? (cmp al, 0)
+     jz .done       ; строка закончилась - выход
+     int 10h
+     
+     jmp .next      ; повтор для следующего байта
+
+.done:
+     ret
 
 read_line:
      xor cx, cx     ; обнуляем регистр cx
@@ -204,7 +242,46 @@ read_line:
 
      mov ah, 0Eh    ; вывод очередного символа на экран
      int 10h
-     je .next_char
-
+     jmp .next_char
      
+.backspace:
+     test cx, cx     ; cx пуст?
+     jz .next_char
 
+     dec di          ; сдвиг на предыдущий символ
+     dec cx
+
+     ; ----------- Визуально убрать символ с экрана -----------
+
+     mov ah, 0Eh
+     mov al, 8      ; сдвинуть курсор на один шаг влево
+     int 10h
+
+     mov al, ' '    ; вывести пустой символ на этом месте
+     int 10h
+
+     mov al, 8
+     int 10h        ; очередной сдвиг курсора влево
+
+     jmp .next_char
+
+.done:
+     mov byte [di], 0 ; 0 в буфер - признак конца строки
+
+     mov ah, 0Eh
+     mov al, 13     ; перевод строки
+     int 10h
+
+     mov al, 10
+     int 10h
+     ret
+
+
+; ====================== DATA (SECTOR 2) ======================
+
+     ask_name  db   "Please enter your name: ", 0
+     ask_name_len = $ - ask_name        
+     hello_msg db   "Hello, ", 0
+     guest_msg db   "Hello, Guest!", 0
+
+     times (3 * 512) - ($ - $$) db 0
