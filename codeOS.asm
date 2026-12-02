@@ -162,7 +162,8 @@ message:
      continue_len = $ - continue
      off       db   "r --restart             o --turn off", 0
      off_len = $ - off       
-     boot_drive db 0                                                                                                                        
+     boot_drive db 0
+     user_name  rb 16              ; зарезервировали 16 байт(символов) под имя пользователя                                                                                                               
 ex:
      times 510 - ($ - $$) db 0     ; добавление в машинный код нулей до адреса 510
      dw 0xAA55                     ; запись magic number  (wow o_o)
@@ -178,3 +179,32 @@ kernel:
      mov al, 2h
      int 10h
      jmp $
+
+read_line:
+     xor cx, cx     ; обнуляем регистр cx
+
+; DI - адрес буфера
+; bx - длина
+.next_char:
+     mov ah, 0h     ; функция BIOS нажатия клавиши
+     int 16h        ; прерывание - результат(символ) попадает в al
+
+     cmp al, 13     ; ENTER (0x0D)
+     je .done
+
+     cmp al, 8      ; BACKSPACE
+     je .backspace
+
+     cmp cx, bx     ; достигли лимита?
+     jae .next_char ; игнорирование backspace \ enter - возможно уберу это
+
+     ; ----------- Сохранение символа в память и вывод на экран -----------
+     stosb          ; записывает AL по адресу [ES:DI]
+     inc cx         ; увеличили счётчик символов
+
+     mov ah, 0Eh    ; вывод очередного символа на экран
+     int 10h
+     je .next_char
+
+     
+
